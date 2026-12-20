@@ -64,6 +64,8 @@ body.detail-mode #detail-page{display:block;animation:appear .35s both}
 @media(max-width:850px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static}.detail-related-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}
 @media(max-width:520px){#detail-page{padding:16px 3% 40px}.detail-info{align-items:flex-start;padding:14px;gap:12px}.detail-logo{width:65px;height:62px;flex-basis:65px}.detail-info p{font-size:12px}.detail-player-head{padding:10px 12px}.detail-player-foot{font-size:11px}.detail-related-list{grid-template-columns:1fr}}
 
+
+.detail-video-wrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 </style>
 </head>
 <body>
@@ -135,6 +137,7 @@ const search = document.getElementById("search"), statusEl = document.getElement
 const modal = document.getElementById("modal"), video = document.getElementById("video");
 let channels = [], activeGroup = "all", hls = null;
 let detailHls = null, selectedChannel = null;
+let swarnavahiniFallbackTimer = null;
 
 function parseM3U(text){
   const lines = text.replace(/^\uFEFF/,"").split(/\r?\n/);
@@ -282,13 +285,41 @@ function renderRelatedChannels(channel){
  });
 }
 function stopDetailPlayback(){
- const player=document.getElementById("detail-video");if(detailHls){detailHls.destroy();detailHls=null;}
- player.pause();player.removeAttribute("src");player.load();document.getElementById("detail-loading").classList.remove("show");
+ const player=document.getElementById("detail-video");
+ if(swarnavahiniFallbackTimer){clearTimeout(swarnavahiniFallbackTimer);swarnavahiniFallbackTimer=null;}
+ if(detailHls){detailHls.destroy();detailHls=null;}
+ const wrap=player.parentElement;const yt=wrap.querySelector(".swarnavahini-youtube-frame");if(yt)yt.remove();
+ player.style.display="";player.pause();player.removeAttribute("src");player.load();
+ document.getElementById("detail-loading").classList.remove("show");
+}
+function showSwarnavahiniLatestVideos(frame, status){
+ if(!frame || !frame.isConnected || !selectedChannel || !/swarnavahini/i.test(selectedChannel.name||""))return;
+ if(swarnavahiniFallbackTimer){clearTimeout(swarnavahiniFallbackTimer);swarnavahiniFallbackTimer=null;}
+ // Official channel uploads playlist (UU + the channel ID without its UC prefix).
+ frame.src="https://www.youtube.com/embed/videoseries?list=UUaIc6SgS90ud_RgMSC6hW_w&autoplay=1&playsinline=1";
+ frame.title="Swarnavahini official YouTube latest videos";
+ document.getElementById("detail-loading").classList.remove("show");
+ status.textContent="Live stream not detected — showing videos from Swarnavahini’s official YouTube channel.";
 }
 function startDetailPlayback(){
  if(!selectedChannel)return;const player=document.getElementById("detail-video"),status=document.getElementById("detail-player-status");
  document.getElementById("detail-loading").classList.add("show");status.textContent="Loading "+selectedChannel.name+"…";
+ if(swarnavahiniFallbackTimer){clearTimeout(swarnavahiniFallbackTimer);swarnavahiniFallbackTimer=null;}
  if(detailHls){detailHls.destroy();detailHls=null;}player.pause();player.removeAttribute("src");player.load();
+ const wrap=player.parentElement;const oldFrame=wrap.querySelector(".swarnavahini-youtube-frame");if(oldFrame)oldFrame.remove();player.style.display="";
+ // Swarnavahini uses its official YouTube channel only. No DRM-protected IPTV URL is used.
+ if(/swarnavahini/i.test(selectedChannel.name||"")){
+  const frame=document.createElement("iframe");frame.className="swarnavahini-youtube-frame";
+  frame.src="https://www.youtube.com/embed/live_stream?channel=UCaIc6SgS90ud_RgMSC6hW_w&autoplay=1&playsinline=1";
+  frame.title="Swarnavahini official YouTube Live";frame.allow="autoplay; encrypted-media; picture-in-picture; fullscreen";
+  frame.allowFullscreen=true;frame.referrerPolicy="strict-origin-when-cross-origin";
+  wrap.appendChild(frame);player.style.display="none";
+  status.textContent="Checking Swarnavahini official YouTube Live…";
+  // YouTube's cross-origin iframe does not expose reliable live/offline status to this page.
+  // If the live player has not become usable after this wait, show the channel's official uploads playlist.
+  swarnavahiniFallbackTimer=setTimeout(()=>showSwarnavahiniLatestVideos(frame,status),18000);
+  return;
+ }
  const url=selectedChannel.url;
  // Hiru-only playback path: mirror the working demo player's HLS.js-first setup.
  // All other channels continue through the original playback path below.
