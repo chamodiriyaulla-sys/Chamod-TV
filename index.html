@@ -290,7 +290,21 @@ function startDetailPlayback(){
  document.getElementById("detail-loading").classList.add("show");status.textContent="Loading "+selectedChannel.name+"…";
  if(detailHls){detailHls.destroy();detailHls=null;}player.pause();player.removeAttribute("src");player.load();
  const url=selectedChannel.url;
- if(player.canPlayType("application/vnd.apple.mpegurl")){player.src=url;player.play().catch(()=>{});}
+ // Hiru-only playback path: mirror the working demo player's HLS.js-first setup.
+ // All other channels continue through the original playback path below.
+ if(/hiru/i.test((selectedChannel.name||"")+" "+url)){
+  if(window.Hls&&Hls.isSupported()){
+   detailHls=new Hls({enableWorker:true,lowLatencyMode:true});
+   detailHls.loadSource(url);detailHls.attachMedia(player);
+   detailHls.on(Hls.Events.MANIFEST_PARSED,()=>player.play().catch(()=>{}));
+   detailHls.on(Hls.Events.ERROR,(event,data)=>{if(data.fatal){document.getElementById("detail-loading").classList.remove("show");status.textContent="Hiru TV playback unavailable: the stream may be offline or restricted."; }});
+  }else if(player.canPlayType("application/vnd.apple.mpegurl")){
+   player.src=url;player.play().catch(()=>{});
+  }else{
+   document.getElementById("detail-loading").classList.remove("show");
+   status.textContent="Hiru TV playback is not supported by this browser.";
+  }
+ }else if(player.canPlayType("application/vnd.apple.mpegurl")){player.src=url;player.play().catch(()=>{});}
  else if(window.Hls&&Hls.isSupported()){
   detailHls=new Hls({enableWorker:true});detailHls.loadSource(url);detailHls.attachMedia(player);
   detailHls.on(Hls.Events.MANIFEST_PARSED,()=>player.play().catch(()=>{}));
