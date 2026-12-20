@@ -64,8 +64,6 @@ body.detail-mode #detail-page{display:block;animation:appear .35s both}
 @media(max-width:850px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static}.detail-related-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}}
 @media(max-width:520px){#detail-page{padding:16px 3% 40px}.detail-info{align-items:flex-start;padding:14px;gap:12px}.detail-logo{width:65px;height:62px;flex-basis:65px}.detail-info p{font-size:12px}.detail-player-head{padding:10px 12px}.detail-player-foot{font-size:11px}.detail-related-list{grid-template-columns:1fr}}
 
-
-.detail-video-wrap iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#000}
 </style>
 </head>
 <body>
@@ -102,6 +100,8 @@ body.detail-mode #detail-page{display:block;animation:appear .35s both}
     <button class="detail-action primary" type="button" onclick="startDetailPlayback()">▶ Watch Live</button>
     <button class="detail-action" type="button" onclick="toggleDetailFullscreen()">⛶ Fullscreen</button>
     <button class="detail-action" type="button" onclick="backToChannels()">← All Channels</button>
+    <a class="detail-action" id="swarna-stream-link" href="https://str001.peotv.lk/ndrm/live/swarnawahini/master.m3u8" target="_blank" rel="noopener noreferrer" style="display:none;text-decoration:none">Open direct stream</a>
+    <a class="detail-action" id="swarna-live-link" href="https://sky.lk/" target="_blank" rel="noopener noreferrer" style="display:none;text-decoration:none">Open Swarnavahini Live</a>
    </div>
    <div class="detail-info"><div class="detail-logo" id="detail-logo"><span>TV</span></div><div><h1 id="detail-name">Channel name</h1><p id="detail-summary">Live television channel</p></div></div>
    <section class="detail-section"><h2>About this channel</h2><div class="detail-description" id="detail-description">Channel information is provided by the public playlist. Programme schedules and latest episodes are not included in this playlist.</div></section>
@@ -137,7 +137,29 @@ const search = document.getElementById("search"), statusEl = document.getElement
 const modal = document.getElementById("modal"), video = document.getElementById("video");
 let channels = [], activeGroup = "all", hls = null;
 let detailHls = null, selectedChannel = null;
-let swarnavahiniFallbackTimer = null;
+let swarnaTimer = null, swarnaSession = 0;
+const SWARNA_URL = "https://str001.peotv.lk/ndrm/live/swarnawahini/master.m3u8";
+const SIYATHA_URL = "https://str001.peotv.lk/ndrm/live/siyatha/master.m3u8";
+function isSiyathaTV(channel){
+ return !!channel && /siyatha/i.test(channel.name||"") && !/radio|\bfm\b/i.test(channel.name||"");
+}
+function specialStream(channel){
+ return isSwarnavahini(channel)?SWARNA_URL:isSiyathaTV(channel)?SIYATHA_URL:null;
+}
+function isSwarnavahini(channel){
+ return !!channel && /swarna[\s-]*(?:va|wa)hini/i.test(channel.name||"");
+}
+function withLocalStreamFixes(list, worldwide){
+ if(!worldwide && !list.some(isSwarnavahini)){
+  list.push({name:"Swarnavahini",logo:"https://i.imgur.com/0hnpeq9.png",group:"Entertainment",country:"Sri Lanka",url:SWARNA_URL});
+ }
+ if(!worldwide && !list.some(isSiyathaTV)){
+  list.push({name:"Siyatha TV",logo:"",group:"Entertainment",country:"Sri Lanka",url:SIYATHA_URL});
+ }
+ return list;
+}
+function clearSwarnaTimer(){if(swarnaTimer!==null){clearTimeout(swarnaTimer);swarnaTimer=null;}}
+
 
 function parseM3U(text){
   const lines = text.replace(/^\uFEFF/,"").split(/\r?\n/);
@@ -224,7 +246,7 @@ async function loadChannels(worldwide=false){
       const text = await fetchPlaylistWithTimeout(url);
       const loaded = parseM3U(text);
       if(!loaded.length) throw new Error("Playlist contains no channel entries");
-      channels = loaded;
+      channels = withLocalStreamFixes(loaded, worldwide);
       activeGroup = "all";
       makeFilters();
       render();
@@ -254,6 +276,11 @@ function stopPlayer(){
 
 function playChannel(channel){
  selectedChannel=channel;
+ document.getElementById("swarna-live-link").style.display=isSwarnavahini(channel)?"inline-flex":"none";
+ const directStream= specialStream(channel);
+ const streamLink=document.getElementById("swarna-stream-link");
+ streamLink.style.display=directStream?"inline-flex":"none";
+ if(directStream)streamLink.href=directStream;
  document.body.classList.add("detail-mode");
  document.getElementById("detail-crumb-name").textContent=channel.name;
  document.getElementById("detail-player-title").textContent=channel.name;
@@ -285,42 +312,20 @@ function renderRelatedChannels(channel){
  });
 }
 function stopDetailPlayback(){
- const player=document.getElementById("detail-video");
- if(swarnavahiniFallbackTimer){clearTimeout(swarnavahiniFallbackTimer);swarnavahiniFallbackTimer=null;}
- if(detailHls){detailHls.destroy();detailHls=null;}
- const wrap=player.parentElement;const yt=wrap.querySelector(".swarnavahini-youtube-frame");if(yt)yt.remove();
- player.style.display="";player.pause();player.removeAttribute("src");player.load();
- document.getElementById("detail-loading").classList.remove("show");
-}
-function showSwarnavahiniLatestVideos(frame, status){
- if(!frame || !frame.isConnected || !selectedChannel || !/swarnavahini/i.test(selectedChannel.name||""))return;
- if(swarnavahiniFallbackTimer){clearTimeout(swarnavahiniFallbackTimer);swarnavahiniFallbackTimer=null;}
- // Official channel uploads playlist (UU + the channel ID without its UC prefix).
- frame.src="https://www.youtube.com/embed/videoseries?list=UUaIc6SgS90ud_RgMSC6hW_w&autoplay=1&playsinline=1";
- frame.title="Swarnavahini official YouTube latest videos";
- document.getElementById("detail-loading").classList.remove("show");
- status.textContent="Live stream not detected — showing videos from Swarnavahini’s official YouTube channel.";
+ ++swarnaSession;clearSwarnaTimer();
+ const player=document.getElementById("detail-video");player.onerror=null;player.onplaying=null;if(detailHls){detailHls.destroy();detailHls=null;}
+ player.pause();player.removeAttribute("src");player.load();document.getElementById("detail-loading").classList.remove("show");
 }
 function startDetailPlayback(){
+ ++swarnaSession;clearSwarnaTimer();
  if(!selectedChannel)return;const player=document.getElementById("detail-video"),status=document.getElementById("detail-player-status");
  document.getElementById("detail-loading").classList.add("show");status.textContent="Loading "+selectedChannel.name+"…";
- if(swarnavahiniFallbackTimer){clearTimeout(swarnavahiniFallbackTimer);swarnavahiniFallbackTimer=null;}
  if(detailHls){detailHls.destroy();detailHls=null;}player.pause();player.removeAttribute("src");player.load();
- const wrap=player.parentElement;const oldFrame=wrap.querySelector(".swarnavahini-youtube-frame");if(oldFrame)oldFrame.remove();player.style.display="";
- // Swarnavahini uses its official YouTube channel only. No DRM-protected IPTV URL is used.
- if(/swarnavahini/i.test(selectedChannel.name||"")){
-  const frame=document.createElement("iframe");frame.className="swarnavahini-youtube-frame";
-  frame.src="https://www.youtube.com/embed/live_stream?channel=UCaIc6SgS90ud_RgMSC6hW_w&autoplay=1&playsinline=1";
-  frame.title="Swarnavahini official YouTube Live";frame.allow="autoplay; encrypted-media; picture-in-picture; fullscreen";
-  frame.allowFullscreen=true;frame.referrerPolicy="strict-origin-when-cross-origin";
-  wrap.appendChild(frame);player.style.display="none";
-  status.textContent="Checking Swarnavahini official YouTube Live…";
-  // YouTube's cross-origin iframe does not expose reliable live/offline status to this page.
-  // If the live player has not become usable after this wait, show the channel's official uploads playlist.
-  swarnavahiniFallbackTimer=setTimeout(()=>showSwarnavahiniLatestVideos(frame,status),18000);
+ const url=selectedChannel.url;
+ if(specialStream(selectedChannel)){
+  startSpecialPlayback(player,status,url);
   return;
  }
- const url=selectedChannel.url;
  // Hiru-only playback path: mirror the working demo player's HLS.js-first setup.
  // All other channels continue through the original playback path below.
  if(/hiru/i.test((selectedChannel.name||"")+" "+url)){
@@ -343,6 +348,61 @@ function startDetailPlayback(){
  }else{player.src=url;player.play().catch(()=>{});}
  player.onplaying=()=>{document.getElementById("detail-loading").classList.remove("show");status.textContent="Playing live • "+(selectedChannel.group||"TV channel");};
  player.onerror=()=>{document.getElementById("detail-loading").classList.remove("show");status.textContent="Playback failed. The stream may be offline, restricted, or unsupported.";};
+}
+// Swarnavahini and Siyatha TV only: native HLS first, then HLS.js.
+function startSpecialPlayback(player,status,playlistUrl){
+ const channel=selectedChannel,session=swarnaSession,loading=document.getElementById("detail-loading");
+ const name=isSwarnavahini(channel)?"Swarnavahini":"Siyatha TV";
+ const sources=[...new Set([specialStream(channel),playlistUrl].filter(url=>typeof url==="string" && /\.m3u8(?:[?#]|$)/i.test(url)))];
+ const nativeSupported=!!(player.canPlayType("application/vnd.apple.mpegurl")||player.canPlayType("application/x-mpegURL"));
+ const hlsSupported=!!(window.Hls&&Hls.isSupported());
+ const attempts=sources.flatMap(source=>[
+   ...(nativeSupported?[{source,mode:"native"}]:[]),
+   ...(hlsSupported?[{source,mode:"hls"}]:[])
+ ]);
+ let index=0,generation=0,lastFailure="";
+ const active=()=>selectedChannel===channel&&session===swarnaSession;
+ function tryNext(){
+  if(!active())return;
+  clearSwarnaTimer();
+  const run=++generation;
+  player.onerror=null;player.onplaying=null;
+  if(detailHls){detailHls.destroy();detailHls=null;}
+  player.pause();player.removeAttribute("src");player.load();
+  if(index>=attempts.length){
+   loading.classList.remove("show");
+   status.textContent=lastFailure==="network"?
+    "Stream request failed. The server may not permit this web origin (CORS). Try Open direct stream.":
+    "Direct playback unavailable on this device. Try Open direct stream.";
+   return;
+  }
+  const {source,mode}=attempts[index++];
+  loading.classList.add("show");
+  status.textContent="Connecting to "+name+" ("+(mode==="native"?"native video":"HLS")+")…";
+  const valid=()=>active()&&run===generation;
+  const fail=(reason)=>{if(valid()){lastFailure=reason;++generation;tryNext();}};
+  const play=()=>{if(!valid())return;player.play().catch(err=>{
+   if(!valid())return;
+   if(err.name==="NotAllowedError"){
+    clearSwarnaTimer();loading.classList.remove("show");status.textContent="Tap play on the video to watch "+name+".";
+   }else if(err.name!=="AbortError"){fail("playback");}
+  });};
+  player.onplaying=()=>{if(valid()){clearSwarnaTimer();loading.classList.remove("show");status.textContent="Playing live • "+name;}};
+  player.onerror=()=>fail("playback");
+  swarnaTimer=setTimeout(()=>fail("network"),20000);
+  if(mode==="native"){
+   player.src=source;play();
+  }else{
+   const instance=new Hls({enableWorker:true,lowLatencyMode:false});
+   detailHls=instance;
+   instance.on(Hls.Events.MANIFEST_PARSED,play);
+   instance.on(Hls.Events.ERROR,(event,data)=>{
+    if(data.fatal)fail(data.type===Hls.ErrorTypes.NETWORK_ERROR?"network":"playback");
+   });
+   instance.attachMedia(player);instance.loadSource(source);
+  }
+ }
+ tryNext();
 }
 function toggleDetailFullscreen(){
  const shell=document.querySelector(".detail-player-shell");
